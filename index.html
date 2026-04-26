@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Grabpack Full Game Map</title>
+<style>
+body { margin:0; overflow:hidden; touch-action:none; }
+
+/* CROSSHAIR */
+#crosshair {
+  position:fixed; top:50%; left:50%;
+  transform:translate(-50%,-50%);
+  color:white;
+}
+
+/* BUTTON */
+.btn {
+  position:fixed;
+  border-radius:50%;
+  display:none;
+  align-items:center;
+  justify-content:center;
+  color:white;
+}
+
+/* MOBILE UI */
+#leftBtn { bottom:40px; right:140px; width:70px; height:70px; background:blue; }
+#rightBtn { bottom:40px; right:40px; width:70px; height:70px; background:red; }
+#releaseBtn { bottom:120px; right:40px; width:60px; height:60px; background:gray; }
+#flashBtn { top:40px; right:40px; width:60px; height:60px; background:yellow; }
+
+/* LANDSCAPE WARNING */
+#rotateWarning {
+  position:fixed;
+  width:100%; height:100%;
+  background:black; color:white;
+  display:flex; align-items:center; justify-content:center;
+  z-index:999;
+}
+</style>
+</head>
+<body>
+
+<div id="crosshair">+</div>
+
+<div id="leftBtn" class="btn">L</div>
+<div id="rightBtn" class="btn">R</div>
+<div id="releaseBtn" class="btn">OFF</div>
+<div id="flashBtn" class="btn">🔦</div>
+
+<div id="rotateWarning">🔄 Rotate ke Landscape</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"></script>
+
+<script>
+// ===== DEVICE =====
+function isMobile(){
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
+const mobileUI=[leftBtn,rightBtn,releaseBtn,flashBtn];
+if(isMobile()) mobileUI.forEach(e=>e.style.display="flex");
+
+// LANDSCAPE
+function checkOrientation(){
+  rotateWarning.style.display =
+    (innerHeight>innerWidth && isMobile())?"flex":"none";
+}
+addEventListener("resize",checkOrientation);
+checkOrientation();
+
+// ===== THREE =====
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,0.1,1000);
+const renderer=new THREE.WebGLRenderer();
+renderer.setSize(innerWidth,innerHeight);
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x444444));
+
+// FLASHLIGHT
+const flash=new THREE.SpotLight(0xffffff,2,20,Math.PI/6);
+flash.visible=false;
+scene.add(flash);
+
+// ===== PHYSICS =====
+const world=new CANNON.World();
+world.gravity.set(0,-9.82,0);
+
+// PLAYER
+const player=new CANNON.Body({
+  mass:5,
+  shape:new CANNON.Sphere(0.5),
+  position:new CANNON.Vec3(0,2,5)
+});
+world.addBody(player);
+
+// FLOOR
+const floorBody=new CANNON.Body({mass:0,shape:new CANNON.Plane()});
+floorBody.quaternion.setFromEuler(-Math.PI/2,0,0);
+world.addBody(floorBody);
+
+const floorMesh=new THREE.Mesh(
+  new THREE.PlaneGeometry(50,50),
+  new THREE.MeshStandardMaterial({color:0x222222})
+);
+floorMesh.rotation.x=-Math.PI/2;
+scene.add(floorMesh);
+
+// ===== WALL =====
+function makeWall(x,y,z,w,h,d,color=0x555555){
+  const body=new CANNON.Body({
+    mass:0,
+    shape:new CANNON.Box(new CANNON.Vec3(w/2,h/2,d/2)),
+    position:new CANNON.Vec3(x,y,z)
+  });
+  world.addBody(body);
+
+  const mesh=new THREE.Mesh(
+    new THREE.BoxGeometry(w,h,d),
+    new THREE.MeshStandardMaterial({color})
+  );
+  scene.add(mesh);
+}
+
+// ROOM
+makeWall(0,2,-10,20,4,1);
+makeWall(-10,2,0,1,4,20);
+makeWall(10,2,0,1,4,20);
+makeWall(0,4,0,20,1,20);
+
+// OBSTACLE
+makeWall(0,1,-2,4,2,1);
+makeWall(-3,1,-6,2,2,2);
+makeWall(4,1,-4,3,2,1);
+
+// ===== OBJECT =====
+function makeBox(x,y,z,color){
+  const body=new CANNON.Body({
+    mass:0,
+    shape:new CANNON.Box(new CANNON.Vec3(0.5,0.5,0.5)),
+    position:new CANNON.Vec3(x,y,z)
+  });
+  world.addBody(body);
+
+  const mesh=new THREE.Mesh(
+    new THREE.BoxGeometry(1,1,1),
+    new THREE.MeshStandardMaterial({color})
+  );
+  scene.add(mesh);
+
+  return {body,mesh,powered:false};
+}
+
+// PUZZLE POS
+const power=makeBox(-6,1,-8,0xffff00);
+const pole1=makeBox(-2,1,-8,0x8888ff);
+const pole2=makeBox(2,1,-8,0x8888ff);
+const door=makeBox(6,1,-8,0x00ff00);
+
+// ===== HAND =====
+function createHand(color){
+  const body=new CANNON.Body({mass:1,shape:new CANNON.Sphere(0.2)});
+  world.addBody(body);
+
+  const mesh=new THREE.Mesh(
+    new THREE.SphereGeometry(0.2),
+    new THREE.MeshStandardMaterial({color})
+  );
+  scene.add(mesh);
+
+  const ropeGeo=new THREE.BufferGeometry();
+  const ropeMat=new THREE.LineBasicMaterial({color:0xffffff});
+  const rope=new THREE.Line(ropeGeo,ropeMat);
+  scene.add(rope);
+
+  return {body,mesh,rope,ropeGeo,ropeMat,attached:null,spring:null,electric:false};
+}
+
+const leftHand=createHand(0x0000ff);
+const rightHand=createHand(0xff0000);
+
+// ===== SHOOT =====
+function shoot(hand){
+  if(hand.attached) return;
+
+  const dir=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
+
+  hand.body.position.copy(player.position);
+  hand.body.velocity.set(dir.x*25,dir.y*25,dir.z*25);
+
+  setTimeout(()=>{
+    [power,pole1,pole2,door].forEach(obj=>{
+      if(hand.body.position.distanceTo(obj.body.position)<2){
+        attach(hand,obj);
+      }
+    });
+  },200);
+}
+
+function attach(hand,obj){
+  hand.attached=obj;
+  hand.spring=new CANNON.Spring(player,obj.body,{
+    restLength:3,stiffness:50,damping:2
+  });
+
+  if(obj===power) hand.electric=true;
+  updateElectric();
+}
+
+// ===== ELECTRIC =====
+function updateElectric(){
+  [pole1,pole2].forEach(p=>{
+    p.powered=false;
+    p.mesh.material.color.set(0x8888ff);
+  });
+
+  if(leftHand.electric||rightHand.electric){
+    pole1.powered=true;
+    pole1.mesh.material.color.set(0xffff00);
+
+    if(leftHand.attached===pole1||rightHand.attached===pole1){
+      pole2.powered=true;
+      pole2.mesh.material.color.set(0xffff00);
+
+      if(leftHand.attached===pole2||rightHand.attached===pole2){
+        door.mesh.position.y+=0.05;
+      }
+    }
+  }
+}
+
+// RELEASE
+function release(){
+  [leftHand,rightHand].forEach(h=>{
+    h.attached=null;
+    h.spring=null;
+    h.electric=false;
+  });
+}
+
+// INPUT
+leftBtn.ontouchstart=()=>shoot(leftHand);
+rightBtn.ontouchstart=()=>shoot(rightHand);
+releaseBtn.ontouchstart=release;
+flashBtn.ontouchstart=()=>flash.visible=!flash.visible;
+
+// PC
+addEventListener("click",()=>shoot(leftHand));
+addEventListener("contextmenu",e=>{
+  e.preventDefault(); release();
+});
+
+// LOOK
+let yaw=0,pitch=0;
+onclick=()=>document.body.requestPointerLock();
+
+addEventListener("mousemove",e=>{
+  if(document.pointerLockElement){
+    yaw-=e.movementX*0.002;
+    pitch-=e.movementY*0.002;
+    pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,pitch));
+  }
+});
+
+// LOOP
+function animate(){
+  requestAnimationFrame(animate);
+  world.step(1/60);
+
+  [leftHand,rightHand].forEach(h=>{
+    if(h.spring) h.spring.applyForce();
+
+    h.mesh.position.copy(h.body.position);
+    h.ropeGeo.setFromPoints([
+      new THREE.Vector3().copy(player.position),
+      new THREE.Vector3().copy(h.body.position)
+    ]);
+    h.ropeMat.color.set(h.electric?0xffff00:0xffffff);
+  });
+
+  [power,pole1,pole2,door].forEach(o=>{
+    o.mesh.position.copy(o.body.position);
+  });
+
+  camera.rotation.order="YXZ";
+  camera.rotation.y=yaw;
+  camera.rotation.x=pitch;
+  camera.position.copy(player.position);
+
+  flash.position.copy(camera.position);
+
+  renderer.render(scene,camera);
+}
+animate();
+</script>
+
+</body>
+</html>
